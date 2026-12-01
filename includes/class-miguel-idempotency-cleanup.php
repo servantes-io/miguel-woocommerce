@@ -89,13 +89,13 @@ class Miguel_Idempotency_Cleanup {
 		foreach ( self::PREFIXES as $prefix ) {
 			$likes[] = $wpdb->esc_like( $prefix ) . '%';
 		}
-		$sql = "SELECT option_id, option_name, option_value FROM `$wpdb->options` WHERE option_id > %d AND ( "
-			. implode( ' OR ', array_fill( 0, count( $likes ), 'option_name LIKE %s' ) )
-			. ' ) ORDER BY option_id LIMIT %d';
 
 		while ( true ) {
 			$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-				$wpdb->prepare( $sql, array_merge( array( $after_id ), $likes, array( self::BATCH ) ) ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+				$wpdb->prepare(
+					"SELECT option_id, option_name, option_value FROM `$wpdb->options` WHERE option_id > %d AND ( " . implode( ' OR ', array_fill( 0, count( $likes ), 'option_name LIKE %s' ) ) . ' ) ORDER BY option_id LIMIT %d', // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+					array_merge( array( $after_id ), $likes, array( self::BATCH ) )
+				)
 			);
 			if ( empty( $rows ) ) {
 				return;
