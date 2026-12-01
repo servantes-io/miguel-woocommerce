@@ -344,6 +344,11 @@ class Miguel_Product_Code_Resolver {
 					'no_found_rows'  => true,
 				)
 			);
+			foreach ( $children as $child_id ) {
+				// WooCommerce 10.5's product instance cache keeps a variation read before its parent changed, with
+				// the parent's old SKU.
+				clean_post_cache( (int) $child_id );
+			}
 			$product_ids = array_merge( $product_ids, array_map( 'intval', $children ) );
 		}
 		$product_ids = array_unique( $product_ids );

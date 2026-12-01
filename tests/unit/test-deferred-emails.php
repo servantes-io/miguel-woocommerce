@@ -22,8 +22,8 @@ class Test_Miguel_Deferred_Emails extends Miguel_Test_Case {
 		reset_phpmailer_instance();
 
 		// The mailer is a singleton whose e-mails hook themselves when it is built, and every test's hooks are
-		// removed after it: build it again so its e-mails are hooked in this test.
-		$mailer = new ReflectionProperty( 'WC_Emails', '_instance' );
+		// removed after it: build it again so its e-mails are hooked in this test. Newer WooCommerce renamed the property.
+		$mailer = new ReflectionProperty( 'WC_Emails', property_exists( 'WC_Emails', 'instance' ) ? 'instance' : '_instance' );
 		$mailer->setAccessible( true );
 		$mailer->setValue( null, null );
 	}
