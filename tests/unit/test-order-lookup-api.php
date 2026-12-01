@@ -115,7 +115,7 @@ class Test_Miguel_Order_Lookup_Api extends Miguel_Test_Case {
 		$this->assertSame( $before, count( wc_get_orders( array( 'limit' => -1, 'return' => 'ids' ) ) ) );
 	}
 
-	public function test_lookup_finds_the_order_by_its_meta_when_the_stored_result_is_gone() {
+	public function test_lookup_finds_the_order_by_its_key_record_when_the_stored_result_is_gone() {
 		$key = 'MIGUEL-LOOKUP-' . wp_generate_uuid4();
 		$order_id = $this->create_order_with_key( $key );
 		delete_option( 'miguel_order_idem_result_' . hash( 'sha256', $key ) );
@@ -126,6 +126,29 @@ class Test_Miguel_Order_Lookup_Api extends Miguel_Test_Case {
 		$this->assertSame( $order_id, $result->get_data()['id'] );
 
 		Miguel_Helper_Order::delete_order( $order_id );
+	}
+
+	/**
+	 * A key the shop never saw costs no query over every order's meta by value: on a large shop that scan took
+	 * seconds.
+	 */
+	public function test_lookup_of_an_unknown_key_runs_no_meta_value_query() {
+		$key     = 'MIGUEL-LOOKUP-' . wp_generate_uuid4();
+		$queries = array();
+		$collect = function ( $sql ) use ( &$queries ) {
+			if ( false !== stripos( $sql, 'meta_value' ) ) {
+				$queries[] = $sql;
+			}
+
+			return $sql;
+		};
+		add_filter( 'query', $collect );
+
+		$result = $this->lookup( $key );
+
+		remove_filter( 'query', $collect );
+		$this->assertSame( 404, $this->status_of( $result ) );
+		$this->assertSame( array(), $queries );
 	}
 
 	public function test_lookup_reports_a_create_in_progress() {

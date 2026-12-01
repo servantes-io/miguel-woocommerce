@@ -23,6 +23,11 @@ class Miguel_Order_Create_Api {
 	const LOOKUP_LOCK_FRESH_SECONDS = 600;
 
 	/**
+	 * Option name prefix of the key-to-order record: the sha256 of the idempotency key follows.
+	 */
+	const ORDER_RECORD_PREFIX = 'miguel_order_idem_order_';
+
+	/**
 	 * Hook manager instance.
 	 *
 	 * @var Miguel_Hook_Manager_Interface
@@ -80,12 +85,31 @@ class Miguel_Order_Create_Api {
 	}
 
 	/**
-	 * Create order via official WooCommerce REST controller with idempotency.
+	 * Create order via official WooCommerce REST controller with idempotency, and log the time of each step.
 	 *
 	 * @param WP_REST_Request $request REST request.
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public function create_order( $request ) {
+		$timing = new Miguel_Request_Timing( 'Order create', array( 'prepare', 'wc_create', 'post_create' ) );
+		$result = null;
+		try {
+			$result = $this->create_order_timed( $request, $timing );
+
+			return $result;
+		} finally {
+			$timing->log( $result );
+		}
+	}
+
+	/**
+	 * Create order via official WooCommerce REST controller with idempotency.
+	 *
+	 * @param WP_REST_Request       $request REST request.
+	 * @param Miguel_Request_Timing $timing  Timing of this create.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	private function create_order_timed( $request, Miguel_Request_Timing $timing ) {
 		$payload = $request->get_json_params();
 		if ( ! is_array( $payload ) ) {
 			$payload = array();
@@ -128,12 +152,15 @@ class Miguel_Order_Create_Api {
 			);
 		}
 
+		$timing->describe( ' (key ' . $idempotency_key . ')' );
+
 		$normalized_payload = $this->normalize_for_hash( $payload );
 		$payload_hash = hash( 'sha256', wp_json_encode( $normalized_payload ) );
 		$key_hash = hash( 'sha256', $idempotency_key );
 
 		$result_option = 'miguel_order_idem_result_' . $key_hash;
 		$lock_option = 'miguel_order_idem_lock_' . $key_hash;
+		$order_record_option = self::ORDER_RECORD_PREFIX . $key_hash;
 
 		$replay = $this->read_idempotent_result( $result_option, $payload_hash );
 		if ( is_wp_error( $replay ) ) {
@@ -143,7 +170,7 @@ class Miguel_Order_Create_Api {
 			return $this->build_replay_response( $replay['order_id'] );
 		}
 
-		$lock_acquired = add_option( $lock_option, (string) time(), '', 'no' );
+		$lock_acquired = Miguel_Option_Lock::acquire( $lock_option );
 		if ( ! $lock_acquired ) {
 			$replay_after_lock_fail = $this->read_idempotent_result( $result_option, $payload_hash );
 			if ( is_wp_error( $replay_after_lock_fail ) ) {
@@ -153,16 +180,16 @@ class Miguel_Order_Create_Api {
 				return $this->build_replay_response( $replay_after_lock_fail['order_id'] );
 			}
 
-			$stale_lock = $this->stale_lock_value( $lock_option );
+			$stale_lock = Miguel_Option_Lock::stale_value( $lock_option, self::LOOKUP_LOCK_FRESH_SECONDS );
 			if ( null !== $stale_lock ) {
 				// The create holding the lock died. If it got as far as the order, answer with that order.
-				$dead_creates_order = $this->find_order_created_with_key( $idempotency_key, $result_option );
+				$dead_creates_order = $this->find_order_created_with_key( $result_option, $order_record_option );
 				if ( $dead_creates_order ) {
-					$this->release_stale_lock( $lock_option, $stale_lock );
+					Miguel_Option_Lock::release_if( $lock_option, $stale_lock );
 					return $this->build_replay_response( $dead_creates_order->get_id() );
 				}
-				$lock_acquired = $this->release_stale_lock( $lock_option, $stale_lock )
-					&& add_option( $lock_option, (string) time(), '', 'no' );
+				$lock_acquired = Miguel_Option_Lock::release_if( $lock_option, $stale_lock )
+					&& Miguel_Option_Lock::acquire( $lock_option );
 			}
 		}
 		if ( ! $lock_acquired ) {
@@ -177,6 +204,8 @@ class Miguel_Order_Create_Api {
 			// Suppress the WooCommerce -> Miguel sync-back for this order: Miguel already
 			// owns it (it triggered this creation), so syncing it back would duplicate it.
 			add_filter( 'miguel_suppress_order_sync', '__return_true' );
+			// WooCommerce's e-mails of this order go out from Action Scheduler after the response.
+			Miguel_Deferred_Emails::begin();
 
 			$replay_after_lock = $this->read_idempotent_result( $result_option, $payload_hash );
 			if ( is_wp_error( $replay_after_lock ) ) {
@@ -186,7 +215,9 @@ class Miguel_Order_Create_Api {
 				return $this->build_replay_response( $replay_after_lock['order_id'] );
 			}
 
+			$timing->begin( 'prepare' );
 			$payload = $this->prepare_payload_for_wc_order( $payload );
+			$timing->end( 'prepare' );
 			if ( is_wp_error( $payload ) ) {
 				Miguel::debug_log(
 					'Order create aborted during payload preparation',
@@ -235,7 +266,9 @@ class Miguel_Order_Create_Api {
 				)
 			);
 
+			$timing->begin( 'wc_create' );
 			$response = $this->create_order_via_wc_controller( $payload, $coupon_codes );
+			$timing->end( 'wc_create' );
 			if ( is_wp_error( $response ) ) {
 				Miguel::debug_log(
 					'WooCommerce order controller returned error',
@@ -258,6 +291,7 @@ class Miguel_Order_Create_Api {
 				);
 			}
 
+			$timing->begin( 'post_create' );
 			update_option(
 				$result_option,
 				array(
@@ -273,6 +307,15 @@ class Miguel_Order_Create_Api {
 				$this->apply_miguel_inclusive_prices( $order, $payload );
 				$order->update_meta_data( '_miguel_idempotency_key', $idempotency_key );
 				$order->save_meta_data();
+				// What a lookup finds the order by once its result is gone, without a query over all orders' meta.
+				update_option(
+					$order_record_option,
+					array(
+						'order_id' => $order_id,
+						'created_at' => time(),
+					),
+					'no'
+				);
 				$this->add_miguel_order_note( $order, $order_note );
 
 				if ( $pickup_point && empty( $pickup_point->order_meta() ) ) {
@@ -292,6 +335,8 @@ class Miguel_Order_Create_Api {
 			if ( $send_emails && $order ) {
 				$emails_queued = $this->queue_order_email_dispatch( $order->get_id(), $email_template );
 			}
+
+			$timing->end( 'post_create' );
 
 			$data = $this->extract_response_data( $response );
 			$data['idempotent_replay'] = false;
@@ -322,6 +367,7 @@ class Miguel_Order_Create_Api {
 				remove_action( 'woocommerce_new_order', $write_pickup_post_meta );
 			}
 			remove_filter( 'miguel_suppress_order_sync', '__return_true' );
+			Miguel_Deferred_Emails::end();
 			delete_option( $lock_option );
 		}
 	}
@@ -350,7 +396,7 @@ class Miguel_Order_Create_Api {
 		}
 
 		$key_hash = hash( 'sha256', $idempotency_key );
-		$order = $this->find_order_created_with_key( $idempotency_key, 'miguel_order_idem_result_' . $key_hash );
+		$order = $this->find_order_created_with_key( 'miguel_order_idem_result_' . $key_hash, self::ORDER_RECORD_PREFIX . $key_hash );
 		if ( $order ) {
 			$created = $order->get_date_created();
 
@@ -381,72 +427,25 @@ class Miguel_Order_Create_Api {
 	}
 
 	/**
-	 * The lock's stored value when it is older than a create can run, i.e. left by a create that died; else null.
+	 * The order created with a key: by the create's stored result, else by the key-to-order record it wrote with
+	 * the order's key meta.
 	 *
-	 * @param string $lock_option Lock option name.
-	 * @return string|null
-	 */
-	private function stale_lock_value( $lock_option ) {
-		$value = get_option( $lock_option, false );
-		if ( false === $value ) {
-			return null;
-		}
-
-		return time() - (int) $value >= self::LOOKUP_LOCK_FRESH_SECONDS ? (string) $value : null;
-	}
-
-	/**
-	 * Deletes a stale lock only if it still holds the value read, so of two requests taking over the same dead
-	 * create's lock, the slower one cannot delete the lock the faster one has just taken.
-	 *
-	 * @param string $lock_option Lock option name.
-	 * @param string $stale_value The stale lock's value.
-	 * @return bool Whether the stale lock was deleted.
-	 */
-	private function release_stale_lock( $lock_option, $stale_value ) {
-		global $wpdb;
-
-		$deleted = $wpdb->delete( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$wpdb->options,
-			array(
-				'option_name'  => $lock_option,
-				'option_value' => $stale_value,
-			)
-		);
-		wp_cache_delete( $lock_option, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
-
-		return 1 === $deleted;
-	}
-
-	/**
-	 * The order created with a key: by the create's stored result, else by the key it put on the order.
-	 *
-	 * @param string $idempotency_key Idempotency key.
-	 * @param string $result_option   Option holding the create's result.
+	 * @param string $result_option       Option holding the create's result.
+	 * @param string $order_record_option Option holding the key's order record.
 	 * @return WC_Order|null
 	 */
-	private function find_order_created_with_key( $idempotency_key, $result_option ) {
-		$stored = get_option( $result_option, false );
-		if ( is_array( $stored ) && ! empty( $stored['order_id'] ) ) {
-			$order = wc_get_order( absint( $stored['order_id'] ) );
-			if ( $order ) {
-				return $order;
+	private function find_order_created_with_key( $result_option, $order_record_option ) {
+		foreach ( array( $result_option, $order_record_option ) as $option ) {
+			$stored = get_option( $option, false );
+			if ( is_array( $stored ) && ! empty( $stored['order_id'] ) ) {
+				$order = wc_get_order( absint( $stored['order_id'] ) );
+				if ( $order ) {
+					return $order;
+				}
 			}
 		}
 
-		$ids = wc_get_orders(
-			array(
-				'limit' => 1,
-				'return' => 'ids',
-				'status' => 'any',
-				'meta_key' => '_miguel_idempotency_key', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-				'meta_value' => $idempotency_key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
-			)
-		);
-		$order = empty( $ids ) ? false : wc_get_order( (int) $ids[0] );
-
-		return $order ? $order : null;
+		return null;
 	}
 
 	/**
