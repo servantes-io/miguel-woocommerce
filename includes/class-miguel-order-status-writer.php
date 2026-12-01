@@ -69,7 +69,7 @@ class Miguel_Order_Status_Writer {
 			return $this->build_replay_result( $replay['order_id'], $replay['paid'] );
 		}
 
-		$lock_acquired = add_option( $lock_option, (string) time(), '', 'no' );
+		$lock_acquired = Miguel_Option_Lock::acquire( $lock_option );
 		if ( ! $lock_acquired ) {
 			$replay_after_lock_fail = $this->read_idempotent_result( $result_option, $payload_hash );
 			if ( is_wp_error( $replay_after_lock_fail ) ) {
@@ -79,6 +79,13 @@ class Miguel_Order_Status_Writer {
 				return $this->build_replay_result( $replay_after_lock_fail['order_id'], $replay_after_lock_fail['paid'] );
 			}
 
+			// A lock as old as a create's stale one was left by a status change that died: take it over.
+			$stale_lock = Miguel_Option_Lock::stale_value( $lock_option, Miguel_Order_Create_Api::LOOKUP_LOCK_FRESH_SECONDS );
+			$lock_acquired = null !== $stale_lock
+				&& Miguel_Option_Lock::release_if( $lock_option, $stale_lock )
+				&& Miguel_Option_Lock::acquire( $lock_option );
+		}
+		if ( ! $lock_acquired ) {
 			return new WP_Error(
 				'idempotency.in_progress',
 				esc_html__( 'Request with this idempotency key is currently being processed.', 'miguel' ),
@@ -87,6 +94,9 @@ class Miguel_Order_Status_Writer {
 		}
 
 		try {
+			// WooCommerce's e-mails of this change go out from Action Scheduler after the response.
+			Miguel_Deferred_Emails::begin();
+
 			$replay_after_lock = $this->read_idempotent_result( $result_option, $payload_hash );
 			if ( is_wp_error( $replay_after_lock ) ) {
 				return $replay_after_lock;
@@ -180,6 +190,7 @@ class Miguel_Order_Status_Writer {
 				'idempotent_replay' => false,
 			);
 		} finally {
+			Miguel_Deferred_Emails::end();
 			delete_option( $lock_option );
 		}
 	}

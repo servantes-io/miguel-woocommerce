@@ -199,6 +199,140 @@ class Test_Miguel_Product_Code_Resolver extends Miguel_Test_Case {
 	}
 
 	/**
+	 * Saving one product updates its own codes in the kept map; the others still resolve and the catalogue is not
+	 * loaded again (GitHub issue 67).
+	 */
+	public function test_saving_a_product_keeps_the_other_codes_without_a_rebuild() {
+		$other = WC_Helper_Product::create_simple_product();
+		$other->set_sku( 'other-sku' );
+		$other->save();
+		$saved = WC_Helper_Product::create_simple_product();
+		$saved->set_sku( 'before-sku' );
+		$saved->save();
+		( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+
+		$catalogue_queries = $this->count_catalogue_queries();
+		$saved->set_sku( 'after-sku' );
+		$saved->save();
+		$map = ( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+
+		$this->assertSame( 0, $catalogue_queries() );
+		$this->assertSame( $other->get_id(), $map['other-sku']['product_id'] );
+		$this->assertSame( $saved->get_id(), $map['after-sku']['product_id'] );
+		$this->assertArrayNotHasKey( 'before-sku', $map );
+	}
+
+	/**
+	 * While one request rebuilds an expired map, the others keep using it rather than loading the catalogue too.
+	 */
+	public function test_a_rebuild_in_progress_leaves_the_others_on_the_previous_map() {
+		$product = WC_Helper_Product::create_simple_product();
+		$product->set_sku( 'previous-sku' );
+		$product->save();
+		( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+		$stored             = get_option( Miguel_Product_Code_Resolver::CACHE_OPTION );
+		$stored['built_at'] = time() - 2 * Miguel_Product_Code_Resolver::CACHE_TTL;
+		update_option( Miguel_Product_Code_Resolver::CACHE_OPTION, $stored, false );
+		add_option( Miguel_Product_Code_Resolver::REBUILD_LOCK, (string) time(), '', 'no' );
+
+		$catalogue_queries = $this->count_catalogue_queries();
+		$resolved          = ( new Miguel_Product_Code_Resolver() )->resolve_product_code( 'previous-sku' );
+
+		$this->assertSame( 0, $catalogue_queries() );
+		$this->assertSame( $product->get_id(), $resolved['product_id'] );
+		delete_option( Miguel_Product_Code_Resolver::REBUILD_LOCK );
+	}
+
+	/**
+	 * An expired map is rebuilt by the request that takes the rebuild lock, which it then releases.
+	 */
+	public function test_an_expired_map_is_rebuilt() {
+		$product = WC_Helper_Product::create_simple_product();
+		$product->set_sku( 'expired-sku' );
+		$product->save();
+		( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+		$stored             = get_option( Miguel_Product_Code_Resolver::CACHE_OPTION );
+		$stored['built_at'] = time() - 2 * Miguel_Product_Code_Resolver::CACHE_TTL;
+		update_option( Miguel_Product_Code_Resolver::CACHE_OPTION, $stored, false );
+
+		$catalogue_queries = $this->count_catalogue_queries();
+		( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+
+		$this->assertSame( 1, $catalogue_queries() );
+		$this->assertGreaterThan( time() - 60, get_option( Miguel_Product_Code_Resolver::CACHE_OPTION )['built_at'] );
+		$this->assertFalse( get_option( Miguel_Product_Code_Resolver::REBUILD_LOCK, false ) );
+	}
+
+	/**
+	 * A product saved while a rebuild collects the catalogue is listed for that rebuild, which applies it again
+	 * before storing its map and then clears the list: the rebuild may have read the product before it changed.
+	 */
+	public function test_a_product_saved_during_a_rebuild_is_applied_by_it() {
+		$product = WC_Helper_Product::create_simple_product();
+		$product->set_sku( 'during-old' );
+		$product->save();
+		( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+
+		add_option( Miguel_Product_Code_Resolver::REBUILD_LOCK, (string) time(), '', 'no' );
+		$product->set_sku( 'during-new' );
+		$product->save();
+		Miguel_Product_Code_Resolver::apply_changed_products();
+		$this->assertSame( array( $product->get_id() ), get_option( Miguel_Product_Code_Resolver::CHANGED_DURING_REBUILD ) );
+		delete_option( Miguel_Product_Code_Resolver::REBUILD_LOCK );
+
+		$stored             = get_option( Miguel_Product_Code_Resolver::CACHE_OPTION );
+		$stored['built_at'] = time() - 2 * Miguel_Product_Code_Resolver::CACHE_TTL;
+		update_option( Miguel_Product_Code_Resolver::CACHE_OPTION, $stored, false );
+		$map = ( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+
+		$this->assertSame( $product->get_id(), $map['during-new']['product_id'] );
+		$this->assertArrayNotHasKey( 'during-old', $map );
+		$this->assertFalse( get_option( Miguel_Product_Code_Resolver::CHANGED_DURING_REBUILD, false ), 'the list is cleared' );
+		$this->assertFalse( get_option( Miguel_Product_Code_Resolver::WRITE_LOCK, false ), 'the write lock is released' );
+	}
+
+	/**
+	 * A write lock left by a request that died does not stop the next product update.
+	 */
+	public function test_a_dead_writers_lock_is_taken_over() {
+		$product = WC_Helper_Product::create_simple_product();
+		$product->set_sku( 'writer-old' );
+		$product->save();
+		( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+		add_option( Miguel_Product_Code_Resolver::WRITE_LOCK, (string) ( time() - HOUR_IN_SECONDS ), '', 'no' );
+
+		$product->set_sku( 'writer-new' );
+		$product->save();
+		Miguel_Product_Code_Resolver::apply_changed_products();
+
+		$this->assertArrayHasKey( 'writer-new', get_option( Miguel_Product_Code_Resolver::CACHE_OPTION )['entries'] );
+		$this->assertFalse( get_option( Miguel_Product_Code_Resolver::WRITE_LOCK, false ) );
+	}
+
+	/**
+	 * A variation without its own SKU takes its parent's, so saving the parent with another SKU refreshes the
+	 * variation's code too.
+	 */
+	public function test_saving_a_parent_refreshes_its_variations() {
+		$parent   = WC_Helper_Product::create_variation_product();
+		$child_id = $parent->get_children()[0];
+		$child    = wc_get_product( $child_id );
+		$child->set_sku( '' );
+		$child->save();
+		$parent->set_sku( 'parent-old' );
+		$parent->save();
+		$this->assertContains( $child_id, ( new Miguel_Product_Code_Resolver() )->get_product_code_details_map()['parent-old']['product_ids'] );
+
+		$parent = wc_get_product( $parent->get_id() );
+		$parent->set_sku( 'parent-new' );
+		$parent->save();
+
+		$map = ( new Miguel_Product_Code_Resolver() )->get_product_code_details_map();
+		$this->assertContains( $child_id, $map['parent-new']['product_ids'] );
+		$this->assertArrayNotHasKey( 'parent-old', $map );
+	}
+
+	/**
 	 * Counts the resolver's catalogue queries from now on.
 	 *
 	 * @return callable Returns the count so far.

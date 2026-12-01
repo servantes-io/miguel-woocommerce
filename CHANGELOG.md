@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.13.0
+
+Unreleased
+
+* `POST /orders` and `POST /coupons/preview` write one line to the WooCommerce log (source `miguel`, always, not only with the debug log) with the time of each step: from the request's start to the handler, the payload's preparation with the product codes' resolution, WooCommerce's create, the prices and meta set after it, and the total; a refused request writes its line too, with `-` for the steps it did not reach (GitHub issue 67)
+* WooCommerce's e-mails of an order Miguel creates (`POST /orders`) or changes (`/orders/{id}/status`, `/orders/{id}/finished`) are no longer sent inside Miguel's request: they are queued in Action Scheduler (hook `miguel_send_deferred_email`, group `miguel`) and go out from the queue right after, the same e-mails as before. A new account's e-mail is still sent at once. Other orders' e-mails are unchanged
+* Saving, publishing, trashing or deleting a product updates only that product's entries (and its variations') in the kept product-code map instead of dropping the whole map, so the next order or coupon preview no longer loads the whole catalogue. The map is kept in the `miguel_product_code_map` option, not autoloaded, and rebuilt daily or when the print suffix changes, by one request at a time; the others use the previous map meanwhile
+* Fixed two concurrent `POST /orders` with one idempotency key that could both create an order: the create's lock is now taken with an atomic insert, so one creates the order and the other answers 409 `idempotency.in_progress` or replays it. A status change's lock is taken the same way, and one older than 10 minutes, left by a status change that died, is taken over as the create's already was
+* `GET /orders/lookup` and a create taking over a dead create's lock find the order by a key-to-order record (`miguel_order_idem_order_<hash>` option) instead of a query over every order's meta
+* The idempotency options of creates and status changes older than 30 days are removed by a daily WP-Cron clean-up (`miguel_idempotency_cleanup`)
+
 ## 1.12.0
 
 Released 2026-11-16

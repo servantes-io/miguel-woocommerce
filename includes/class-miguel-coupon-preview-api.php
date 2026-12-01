@@ -83,6 +83,25 @@ class Miguel_Coupon_Preview_Api {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public function preview_coupon( $request ) {
+		$timing = new Miguel_Request_Timing( 'Coupon preview', array( 'prepare', 'price' ) );
+		$result = null;
+		try {
+			$result = $this->preview_coupon_timed( $request, $timing );
+
+			return $result;
+		} finally {
+			$timing->log( $result );
+		}
+	}
+
+	/**
+	 * The preview itself; see preview_coupon().
+	 *
+	 * @param WP_REST_Request       $request REST request.
+	 * @param Miguel_Request_Timing $timing  Timing of this preview.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	private function preview_coupon_timed( $request, Miguel_Request_Timing $timing ) {
 		$payload = $request->get_json_params();
 		if ( ! is_array( $payload ) ) {
 			$payload = array();
@@ -112,10 +131,12 @@ class Miguel_Coupon_Preview_Api {
 			return $customer;
 		}
 
+		$timing->begin( 'prepare' );
 		$lines = array();
 		foreach ( $sent_lines as $sent_line ) {
 			$resolved = $this->resolver->resolve_product_code( $sent_line['product_code'] );
 			if ( is_wp_error( $resolved ) ) {
+				$timing->end( 'prepare' );
 				return $resolved;
 			}
 
@@ -125,6 +146,8 @@ class Miguel_Coupon_Preview_Api {
 			);
 		}
 
+		$timing->end( 'prepare' );
+
 		$coupon    = new WC_Coupon( $code );
 		$unchecked = $this->unchecked_restrictions( $coupon, $customer );
 
@@ -132,7 +155,9 @@ class Miguel_Coupon_Preview_Api {
 		$silenced = in_array( 'location', $unchecked, true ) ? $this->silence_location_validator() : null;
 
 		try {
+			$timing->begin( 'price' );
 			list( $before, $after ) = $this->price_both( $lines, $code, $customer );
+			$timing->end( 'price' );
 		} catch ( Throwable $e ) {
 			Miguel::debug_log(
 				'Coupon preview failed',

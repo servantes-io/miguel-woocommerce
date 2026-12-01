@@ -15,7 +15,7 @@ class Miguel {
 	 *
 	 * @var string
 	 */
-	public string $version = '1.12.0';
+	public string $version = '1.13.0';
 
 	/**
 	 * Instance
@@ -89,6 +89,10 @@ class Miguel {
 		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-orders.php';
 		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-open-app.php';
 		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/trait-miguel-rest-auth.php';
+		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-option-lock.php';
+		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-request-timing.php';
+		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-deferred-emails.php';
+		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-idempotency-cleanup.php';
 		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-product-code-resolver.php';
 		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-products-api.php';
 		include_once dirname( MIGUEL_PLUGIN_FILE ) . '/includes/class-miguel-product-code-map-api.php';
@@ -218,6 +222,7 @@ class Miguel {
 	public function init_hooks() {
 		register_activation_hook( MIGUEL_PLUGIN_FILE, array( 'Miguel_Install', 'install' ) );
 		register_deactivation_hook( MIGUEL_PLUGIN_FILE, array( 'Miguel_Error_Reporter', 'deactivate' ) );
+		register_deactivation_hook( MIGUEL_PLUGIN_FILE, array( 'Miguel_Idempotency_Cleanup', 'deactivate' ) );
 		$this->hook_manager->add_action( 'init', array( $this, 'init' ) );
 
 		// Add links to plugins page.
@@ -261,6 +266,14 @@ class Miguel {
 			$this->hook_manager->add_action( Miguel_Error_Reporter::CRON_HOOK, array( 'Miguel_Error_Reporter', 'flush' ) );
 			$this->hook_manager->add_action( Miguel_Error_Reporter::FLUSH_SOON_HOOK, array( 'Miguel_Error_Reporter', 'flush' ) );
 			$this->hook_manager->add_action( 'init', array( 'Miguel_Error_Reporter', 'schedule_periodic_flush' ) );
+
+			// WooCommerce e-mails a Miguel create or status change queued, sent from Action Scheduler.
+			Miguel_Deferred_Emails::register_hooks( $this->hook_manager );
+
+			// Old idempotency options of Miguel's creates and status changes are removed daily.
+			$this->hook_manager->add_action( Miguel_Idempotency_Cleanup::HOOK, array( 'Miguel_Idempotency_Cleanup', 'run' ) );
+			$this->hook_manager->add_action( Miguel_Idempotency_Cleanup::CONTINUE_HOOK, array( 'Miguel_Idempotency_Cleanup', 'run' ) );
+			$this->hook_manager->add_action( 'init', array( 'Miguel_Idempotency_Cleanup', 'schedule' ) );
 
 			// Initialize admin services only in admin context
 			if ( is_admin() ) {
