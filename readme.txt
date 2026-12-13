@@ -3,7 +3,7 @@ Contributors: servantesczech
 Tags: ebooks, audiobooks, watermarked, social-drm, woocommerce
 Requires at least: 6.5
 Tested up to: 7.1
-Stable tag: 1.13.0
+Stable tag: 1.12.1
 Requires PHP: 8.1
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.en.html
@@ -174,7 +174,7 @@ The interactive wizard allows you to set the screen size for which the resulting
 
 * A "read in the app" button can open the Melvil app with the shop's signed-in customer signed in. Switch it on in the new "Open the app" settings section
 
-= 1.13.0 =
+= 1.12.1 =
 
 * Orders and status changes from Miguel answer faster on a large shop: WooCommerce's e-mails go out right after the answer, and saving a product no longer makes the next order reload the whole catalogue
 * Each order and coupon check from Miguel writes its timing to the WooCommerce log (source miguel)
