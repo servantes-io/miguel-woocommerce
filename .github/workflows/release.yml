@@ -9,7 +9,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
     - uses: actions/checkout@v6
 
@@ -39,8 +39,9 @@ jobs:
         SLUG: miguel
         IGNORE_OTHER_FILES: true
 
-    - uses: ncipollo/release-action@v1
+    # Alfred creates the GitHub release from this artifact once its release is done.
+    - uses: actions/upload-artifact@v4
       with:
-        draft: true
-        generateReleaseNotes: true
-        artifacts: ${{ steps.deploy.outputs.zip-path }}
+        name: miguel-zip
+        path: ${{ steps.deploy.outputs.zip-path }}
+        if-no-files-found: error
