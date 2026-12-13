@@ -20,6 +20,3 @@ $coupon->save();
 
 update_option( Miguel_API::SERVER_OPTION, Miguel_API::ENV_TEST );
 update_option( Miguel_API::API_KEY_OPTION, 'smoke-token' );
-
-// Otherwise the first wp-admin page redirects to WooCommerce's onboarding.
-delete_transient( '_wc_activation_redirect' );

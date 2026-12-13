@@ -27,8 +27,14 @@ done
 wp core install --url=http://wordpress --title="Miguel smoke" --admin_user=admin \
     --admin_password=smoke --admin_email=smoke@example.com --skip-email
 wp plugin install woocommerce --version="$WC_VERSION" --activate
+# Activating WooCommerce asks for a redirect to its onboarding on the next admin page. WP-CLI 3
+# loads the admin for `plugin install`, follows that redirect and exits 0 without installing
+# anything; it would also send the first wp-admin page of the checks to the onboarding.
+wp transient delete _wc_activation_redirect
 wp plugin install /smoke/miguel.zip --activate
 # The first command that loads both plugins in WordPress's own order (miguel/ before woocommerce/).
+# A WP-CLI command that ends early still exits 0, so this also makes sure the plugin is active.
+wp plugin is-active miguel || { echo "Miguel is not active after installing /smoke/miguel.zip" >&2; exit 1; }
 wp eval-file /smoke/tests/seed.php
 
 # From here on the shop must not call out: Miguel's error reporter, WooCommerce's marketplace.
