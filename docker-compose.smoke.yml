@@ -12,7 +12,7 @@ services:
 
   # Builds miguel.zip with `make pack`, the zip CI's WooCommerce sniffer checks.
   pack:
-    image: alpine:3.20
+    image: alpine:3.25
     volumes:
       - .:/project
     working_dir: /project
@@ -49,7 +49,7 @@ services:
     entrypoint: ["sh", "/smoke/tests/install.sh"]
 
   checks:
-    image: curlimages/curl:8.10.1
+    image: curlimages/curl:8.23.0
     depends_on:
       - wordpress
     volumes:
