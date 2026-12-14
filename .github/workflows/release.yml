@@ -40,7 +40,7 @@ jobs:
         IGNORE_OTHER_FILES: true
 
     # Alfred creates the GitHub release from this artifact once its release is done.
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: miguel-zip
         path: ${{ steps.deploy.outputs.zip-path }}
