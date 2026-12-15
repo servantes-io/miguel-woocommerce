@@ -130,6 +130,70 @@ class Test_Miguel_Orders_Api extends Miguel_Test_Case {
 		$this->assertArrayHasKey( 'lang', $found['user'] );
 	}
 
+	public function test_get_orders_sends_the_account_email_as_the_user_and_keeps_the_billing_email() {
+		$user_id = self::factory()->user->create( array( 'user_email' => 'account@example.com' ) );
+
+		$order = wc_create_order( array( 'status' => 'processing' ) );
+		$order->set_customer_id( $user_id );
+		$order->set_billing_email( 'billing@example.com' );
+		$order->save();
+
+		$listed = $this->listed_order( $order );
+		$this->assertNotNull( $listed, 'Order not found in response' );
+		$this->assertSame( 'account@example.com', $listed['user']['email'] );
+
+		$detail = $this->order_detail( $order );
+		$this->assertSame( 'account@example.com', $detail['user']['email'] );
+		$this->assertSame( 'billing@example.com', $detail['billing']['email'] );
+	}
+
+	public function test_get_orders_sends_the_billing_email_of_a_guest_order() {
+		$order = wc_create_order( array( 'status' => 'processing' ) );
+		$order->set_billing_email( 'guest@example.com' );
+		$order->save();
+
+		$listed = $this->listed_order( $order );
+		$this->assertNotNull( $listed, 'Order not found in response' );
+		$this->assertSame( 'guest@example.com', $listed['user']['email'] );
+
+		$detail = $this->order_detail( $order );
+		$this->assertSame( 'guest@example.com', $detail['user']['email'] );
+		$this->assertSame( 'guest@example.com', $detail['billing']['email'] );
+	}
+
+	/**
+	 * The order as GET /orders lists it, or null.
+	 *
+	 * @param WC_Order $order Order.
+	 * @return array|null
+	 */
+	private function listed_order( $order ) {
+		$api     = new Miguel_Orders_Api( new Miguel_Hook_Manager() );
+		$request = new WP_REST_Request( 'GET', '/miguel/v1/orders' );
+		$request->set_param( 'updated_since', '2000-01-01 00:00:00' );
+
+		foreach ( $api->get_orders( $request )->get_data()['orders'] as $o ) {
+			if ( $o['id'] === strval( $order->get_id() ) ) {
+				return $o;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The order as GET /orders/{id} returns it.
+	 *
+	 * @param WC_Order $order Order.
+	 * @return array
+	 */
+	private function order_detail( $order ) {
+		$api     = new Miguel_Orders_Api( new Miguel_Hook_Manager() );
+		$request = new WP_REST_Request( 'GET', '/miguel/v1/orders/' . $order->get_id() );
+		$request->set_param( 'id', $order->get_id() );
+
+		return $api->get_order( $request )->get_data();
+	}
+
 	public function test_get_order_returns_404_when_not_found() {
 		$api     = new Miguel_Orders_Api( new Miguel_Hook_Manager() );
 		$request = new WP_REST_Request( 'GET', '/miguel/v1/orders/999999' );

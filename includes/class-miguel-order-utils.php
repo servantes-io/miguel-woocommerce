@@ -23,12 +23,32 @@ class Miguel_Order_Utils {
 	}
 
 	/**
-	 * Get email for order
+	 * Get email for order: the e-mail Miguel files the order under
+	 *
+	 * The customer's account e-mail, so the order shows in the app the customer signs in to with it;
+	 * the billing e-mail for a guest order or when the account e-mail cannot be had.
+	 *
 	 * @param WC_Order $order Order object.
 	 * @return string
 	 */
 	public static function get_email_for_order( $order ) {
-		return $order->get_billing_email();
+		return self::get_customer_email( $order->get_user_id(), $order->get_billing_email() );
+	}
+
+	/**
+	 * The e-mail of the WordPress user, when the user exists and the e-mail is well-formed; else the fallback.
+	 *
+	 * @param int    $user_id        WordPress user ID (0 for a guest).
+	 * @param string $fallback_email E-mail to use otherwise.
+	 * @return string
+	 */
+	public static function get_customer_email( $user_id, $fallback_email ) {
+		$user = $user_id > 0 ? get_user_by( 'id', $user_id ) : false;
+		if ( $user && is_email( $user->user_email ) ) {
+			return $user->user_email;
+		}
+
+		return $fallback_email;
 	}
 
 	/**

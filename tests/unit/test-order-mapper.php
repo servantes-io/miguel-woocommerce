@@ -192,6 +192,23 @@ class Miguel_Test_Order_Mapper extends Miguel_Test_Case {
 		Miguel_Helper_Order::delete_order( $order->get_id() );
 	}
 
+	public function test_maps_a_registered_customers_order_with_the_account_email(): void {
+		$user_id = self::factory()->user->create( array( 'user_email' => 'account@example.com' ) );
+
+		$order = Miguel_Helper_Order::create_order();
+		$order->add_product( Miguel_Helper_Product::create_downloadable_product(), 1 );
+		$order->set_customer_id( $user_id );
+		$order->set_billing_email( 'billing@example.com' );
+		$order->save();
+
+		$arr = ( new Miguel_Order_Mapper() )->map( $order )->to_array();
+
+		$this->assertSame( strval( $user_id ), $arr['user']['id'] );
+		$this->assertSame( 'account@example.com', $arr['user']['email'] );
+
+		Miguel_Helper_Order::delete_order( $order->get_id() );
+	}
+
 	public function test_maps_physical_product_as_print_code(): void {
 		add_filter( 'miguel_print_code_suffix', function () {
 			return ':print';
