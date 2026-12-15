@@ -32,7 +32,12 @@ class Miguel_Test_Watermark_Mapper extends Miguel_Test_Case {
 	}
 
 	public function test_maps_permission_of_a_deleted_order(): void {
-		$user_id    = self::factory()->user->create( array( 'locale' => 'cs_CZ' ) );
+		$user_id    = self::factory()->user->create(
+			array(
+				'locale'     => 'cs_CZ',
+				'user_email' => 'account@example.com',
+			)
+		);
 		$permission = new WC_Customer_Download();
 		$permission->set_order_id( 4242 );
 		$permission->set_user_id( $user_id );
@@ -53,7 +58,7 @@ class Miguel_Test_Watermark_Mapper extends Miguel_Test_Case {
 				'id'       => strval( $user_id ),
 				'name'     => null,
 				'address'  => null,
-				'email'    => 'buyer@example.com',
+				'email'    => 'account@example.com',
 				'language' => 'cs_CZ',
 			),
 			$arr['userInfo']
@@ -67,6 +72,65 @@ class Miguel_Test_Watermark_Mapper extends Miguel_Test_Case {
 			),
 			$arr['orderInfo']
 		);
+	}
+
+	public function test_maps_a_registered_customers_order_with_the_account_email(): void {
+		$user_id = self::factory()->user->create( array( 'user_email' => 'account@example.com' ) );
+
+		$order = Miguel_Helper_Order::create_order();
+		$order->set_customer_id( $user_id );
+		$order->set_billing_email( 'billing@example.com' );
+		$order->save();
+		$item = array_values( $order->get_items() )[0];
+
+		$arr = ( new Miguel_Watermark_Mapper() )->map( $order, $item, $this->file( 'epub' ) )->to_array();
+
+		$this->assertSame( 'account@example.com', $arr['userInfo']['email'] );
+		$this->assertSame( Miguel_Order_Utils::get_email_for_order( $order ), $arr['userInfo']['email'] );
+
+		Miguel_Helper_Order::delete_order( $order->get_id() );
+	}
+
+	public function test_maps_permission_of_a_deleted_order_of_a_missing_user_with_its_stored_email(): void {
+		$permission = new WC_Customer_Download();
+		$permission->set_order_id( 4242 );
+		$permission->set_user_id( 987654 );
+		$permission->set_user_email( 'buyer@example.com' );
+		$permission->set_access_granted( '2019-05-01' );
+
+		$arr = ( new Miguel_Watermark_Mapper() )->map_permission( $permission, $this->file( 'epub' ) )->to_array();
+
+		$this->assertFalse( get_user_by( 'id', 987654 ) );
+		$this->assertSame( 'buyer@example.com', $arr['userInfo']['email'] );
+	}
+
+	public function test_maps_permission_of_a_deleted_order_of_a_user_without_a_well_formed_email_with_its_stored_email(): void {
+		global $wpdb;
+		$user_id = self::factory()->user->create();
+		$wpdb->update( $wpdb->users, array( 'user_email' => 'not-an-email' ), array( 'ID' => $user_id ) );
+		clean_user_cache( $user_id );
+
+		$permission = new WC_Customer_Download();
+		$permission->set_order_id( 4242 );
+		$permission->set_user_id( $user_id );
+		$permission->set_user_email( 'buyer@example.com' );
+		$permission->set_access_granted( '2019-05-01' );
+
+		$arr = ( new Miguel_Watermark_Mapper() )->map_permission( $permission, $this->file( 'epub' ) )->to_array();
+
+		$this->assertSame( 'buyer@example.com', $arr['userInfo']['email'] );
+	}
+
+	/**
+	 * @param string $format Target format.
+	 * @return Miguel_File
+	 */
+	private function file( $format ) {
+		$file = $this->getMockBuilder( Miguel_File::class )
+			->disableOriginalConstructor()
+			->getMock();
+		$file->method( 'get_format' )->willReturn( $format );
+		return $file;
 	}
 
 	public function test_returns_null_when_not_paid(): void {

@@ -50,6 +50,50 @@ class Test_Miguel_Order_Utils extends Miguel_Test_Case {
 	}
 
 	/**
+	 * A registered customer's order is filed under the account e-mail, not the billing e-mail
+	 */
+	public function test_get_email_for_order_of_a_registered_customer_is_the_account_email() {
+		$user_id = self::factory()->user->create( array( 'user_email' => 'account@example.com' ) );
+
+		$order = Miguel_Helper_Order::create_order();
+		$order->set_customer_id( $user_id );
+		$order->set_billing_email( 'billing@example.com' );
+		$order->save();
+
+		$this->assertSame( 'account@example.com', Miguel_Order_Utils::get_email_for_order( $order ) );
+	}
+
+	/**
+	 * An order whose customer user no longer exists falls back to the billing e-mail
+	 */
+	public function test_get_email_for_order_of_a_missing_user_is_the_billing_email() {
+		$order = Miguel_Helper_Order::create_order();
+		$order->set_customer_id( 987654 );
+		$order->set_billing_email( 'billing@example.com' );
+		$order->save();
+
+		$this->assertFalse( get_user_by( 'id', 987654 ) );
+		$this->assertSame( 'billing@example.com', Miguel_Order_Utils::get_email_for_order( $order ) );
+	}
+
+	/**
+	 * An order whose customer user has no well-formed e-mail falls back to the billing e-mail
+	 */
+	public function test_get_email_for_order_of_a_user_without_a_well_formed_email_is_the_billing_email() {
+		global $wpdb;
+		$user_id = self::factory()->user->create();
+		$wpdb->update( $wpdb->users, array( 'user_email' => 'not-an-email' ), array( 'ID' => $user_id ) );
+		clean_user_cache( $user_id );
+
+		$order = Miguel_Helper_Order::create_order();
+		$order->set_customer_id( $user_id );
+		$order->set_billing_email( 'billing@example.com' );
+		$order->save();
+
+		$this->assertSame( 'billing@example.com', Miguel_Order_Utils::get_email_for_order( $order ) );
+	}
+
+	/**
 	 * Test full name formatting
 	 */
 	public function test_get_full_name_for_order() {

@@ -65,7 +65,7 @@ class Miguel_Watermark_Mapper {
 		$wp_user = $user_id > 0 ? get_user_by( 'id', $user_id ) : false;
 
 		$user = new Miguel_V2_Watermark_User(
-			$permission->get_user_email(),
+			Miguel_Order_Utils::get_customer_email( $user_id, $permission->get_user_email() ),
 			get_user_locale( $wp_user ),
 			$wp_user ? strval( $wp_user->ID ) : null
 		);
