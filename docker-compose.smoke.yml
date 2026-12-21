@@ -49,7 +49,7 @@ services:
     entrypoint: ["sh", "/smoke/tests/install.sh"]
 
   checks:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     depends_on:
       - wordpress
     volumes:
