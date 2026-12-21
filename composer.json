@@ -7,7 +7,7 @@
     "woocommerce/woocommerce-sniffs": "^0.0.2",
     "phpcompatibility/phpcompatibility-wp": "*",
     "dealerdirect/phpcodesniffer-composer-installer": "^1.2",
-    "phpunit/phpunit": "^9"
+    "phpunit/phpunit": "^13"
   },
   "config": {
     "allow-plugins": {
