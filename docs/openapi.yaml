@@ -588,7 +588,8 @@ components:
           type: integer
           description: >
             WordPress user ID. When valid, the order is linked to that user.
-            If missing or invalid, the API falls back to `user_email` and
+            If missing, not a whole number, or of a user whose e-mail is not
+            `user_email` (when sent), the API falls back to `user_email` and
             links the order to a matching user when one exists.
         user_email:
           type: string
