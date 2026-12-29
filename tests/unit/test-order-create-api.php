@@ -900,6 +900,69 @@ class Test_Miguel_Order_Create_Api extends Miguel_Test_Case {
 	}
 
 	/**
+	 * Test that a customer_id that only starts with a user's ID, or names a user with another e-mail, is not used.
+	 *
+	 * @dataProvider wrong_customer_id_provider
+	 *
+	 * @param string $suffix        Text after the other user's ID.
+	 * @param string $user_email    E-mail in the payload.
+	 * @param bool   $expects_buyer Whether the order goes to the buyer's account; a guest order otherwise.
+	 */
+	public function test_prepare_payload_for_wc_order_does_not_use_another_users_id( $suffix, $user_email, $expects_buyer ) {
+		Miguel_Helper_Product::create_downloadable_product();
+		$other_id = self::factory()->user->create( array( 'user_email' => 'other@example.com' ) );
+		$buyer_id = self::factory()->user->create( array( 'user_email' => 'buyer@example.com' ) );
+
+		$api    = new Miguel_Order_Create_Api( new Miguel_Hook_Manager() );
+		$method = ( new ReflectionClass( $api ) )->getMethod( 'prepare_payload_for_wc_order' );
+		$method->setAccessible( true );
+
+		$payload                = $this->get_minimal_valid_payload();
+		$payload['customer_id'] = $other_id . $suffix;
+		$payload['user_email']  = $user_email;
+
+		$result = $method->invoke( $api, $payload );
+
+		$this->assertIsArray( $result );
+		if ( $expects_buyer ) {
+			$this->assertSame( $buyer_id, $result['customer_id'] );
+		} else {
+			$this->assertArrayNotHasKey( 'customer_id', $result );
+		}
+	}
+
+	/**
+	 * @return array
+	 */
+	public function wrong_customer_id_provider() {
+		return array(
+			'app id, buyer has an account'     => array( 'a2bb35-4050-73ba-a2b3-134b6503ff2c', 'buyer@example.com', true ),
+			'app id, buyer has no account'     => array( 'a2bb35-4050-73ba-a2b3-134b6503ff2c', 'new@example.com', false ),
+			'app id, no usable e-mail'         => array( 'a2bb35-4050-73ba-a2b3-134b6503ff2c', '', false ),
+			"another user's id, has account"   => array( '', 'buyer@example.com', true ),
+			"another user's id, no account"    => array( '', 'new@example.com', false ),
+		);
+	}
+
+	/**
+	 * Test that a customer_id sent as a string is kept when the e-mail is the user's, whatever its case.
+	 */
+	public function test_prepare_payload_for_wc_order_keeps_customer_id_of_the_same_email() {
+		Miguel_Helper_Product::create_downloadable_product();
+		$user_id = self::factory()->user->create( array( 'user_email' => 'buyer@example.com' ) );
+
+		$api    = new Miguel_Order_Create_Api( new Miguel_Hook_Manager() );
+		$method = ( new ReflectionClass( $api ) )->getMethod( 'prepare_payload_for_wc_order' );
+		$method->setAccessible( true );
+
+		$payload                = $this->get_minimal_valid_payload();
+		$payload['customer_id'] = (string) $user_id;
+		$payload['user_email']  = 'Buyer@Example.com';
+
+		$this->assertSame( $user_id, $method->invoke( $api, $payload )['customer_id'] );
+	}
+
+	/**
 	 * Test that invalid customer_id and missing user_email produce a guest order payload.
 	 */
 	public function test_prepare_payload_for_wc_order_removes_customer_id_when_no_email_match_exists() {

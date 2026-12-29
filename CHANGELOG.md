@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.3
+
+Unreleased
+
+* Fixed `POST /orders` creating an order under another customer, often the shop's admin, when Miguel sent the app's user id as `customer_id`: `01a2bb35-…` was read as user 1. Only a whole number is accepted now, and only when that user's e-mail is the order's `user_email`; otherwise the customer is found by the e-mail, or the order is a guest's. Orders already created are not changed
+
 ## 1.12.1
 
 Unreleased

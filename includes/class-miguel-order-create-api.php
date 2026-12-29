@@ -793,7 +793,7 @@ class Miguel_Order_Create_Api {
 	/**
 	 * Resolve the order customer from an explicit customer_id or the payload user_email.
 	 *
-	 * If customer_id is invalid or missing, the payload falls back to an existing
+	 * If customer_id is invalid, missing or of a user with another e-mail, the payload falls back to an existing
 	 * user matched by user_email. If no matching user exists, the order remains a guest order.
 	 *
 	 * @param array $payload Request payload.
@@ -805,10 +805,12 @@ class Miguel_Order_Create_Api {
 		$original_customer_id = $customer_id_provided ? $payload['customer_id'] : null;
 
 		if ( $customer_id_provided ) {
-			$customer_id = absint( $payload['customer_id'] );
+			// Whole numbers only: absint() would cut an app user's id ("01a2bb35-...") to another user's (1).
+			$customer_id = ctype_digit( (string) $original_customer_id ) ? absint( $original_customer_id ) : 0;
 			if ( $customer_id > 0 ) {
 				$customer = get_user_by( 'id', $customer_id );
-				if ( $customer ) {
+				$email    = $this->get_user_email_from_payload( $payload );
+				if ( $customer && ( '' === $email || 0 === strcasecmp( $email, $customer->user_email ) ) ) {
 					$resolved_customer_id = (int) $customer->ID;
 				}
 			}
